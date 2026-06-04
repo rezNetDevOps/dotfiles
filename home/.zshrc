@@ -15,9 +15,11 @@ export PATH=$HOME/bin:/rez/bin:$PATH
 export ZSH="$HOME/.oh-my-zsh"
 ZSH_THEME="powerlevel10k/powerlevel10k"
 
-plugins=(git z github history macos pip pyenv pylint python sublime vscode zsh-autosuggestions fzf aws zsh-completions kubectl)
+plugins=(git z github history pip pyenv pylint python sublime vscode zsh-autosuggestions fzf aws zsh-completions kubectl)
+# macOS-only oh-my-zsh plugin
+[[ "$OSTYPE" == darwin* ]] && plugins+=(macos)
 
-source $ZSH/oh-my-zsh.sh
+[ -f "$ZSH/oh-my-zsh.sh" ] && source "$ZSH/oh-my-zsh.sh"
 
 # zsh-syntax-highlighting — try common locations
 for f in \
@@ -59,7 +61,10 @@ alias persisOVPN='sudo openvpn --config ~/Projects/aradarpa/persis/ovpn/Persis-A
 autoload -Uz compinit; compinit
 
 # Cilium / Hubble
-export HUBBLE_ARCH=arm64
+case "$(uname -m)" in
+  arm64|aarch64) export HUBBLE_ARCH=arm64 ;;
+  x86_64)        export HUBBLE_ARCH=amd64 ;;
+esac
 
 # kubeconfig
 [ -f ~/.kube/config_all ] && export KUBECONFIG=~/.kube/config_all
