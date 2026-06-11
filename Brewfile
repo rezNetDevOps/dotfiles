@@ -22,6 +22,12 @@ brew "eza"                    # used by `lt` alias (exa was archived; eza is the
 brew "xh"                     # used by `http` alias
 
 # ----------------------------------------------------------------------------
+# Languages / runtimes (latest) — also installed by install.sh on Linux
+# ----------------------------------------------------------------------------
+brew "go"                     # latest Go toolchain
+brew "node"                   # Node.js + npm
+
+# ----------------------------------------------------------------------------
 # Kubernetes — core
 # ----------------------------------------------------------------------------
 brew "kubernetes-cli"         # kubectl

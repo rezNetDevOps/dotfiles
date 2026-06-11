@@ -21,7 +21,8 @@ My personal Mac config — shell, editor, terminal. Pull this on a new machine, 
 
 ### Tools installed by the Brewfile
 
-- **Shell / editor:** zsh, tmux, neovim, fzf, git, exa, xh
+- **Shell / editor:** zsh, tmux, neovim, fzf, git, eza, xh
+- **Languages:** go, node (npm) — latest
 - **Kubernetes core:** kubectl, helm, kustomize, k9s, kubetail, kubectx (gives `kubectx` + `kubens`)
 - **GitOps:** argocd
 - **Local clusters:** kind, k3d, minikube
@@ -81,13 +82,54 @@ cd ~/dotfiles
 ## install.sh
 
 ```
-./install.sh             # symlink everything (backs up existing files)
+./install.sh             # symlink everything + install latest Go and Node/npm
+./install.sh --no-tools  # symlink only, skip the Go/Node install
 ./install.sh --dry-run   # print what it would do
 ./install.sh --force     # overwrite existing symlinks without backup
 ```
 
 Existing files at the target path are backed up to `<path>.bak.<timestamp>`
 on first run. Re-running is safe — already-correct symlinks are left alone.
+
+By default `install.sh` also installs the **latest Go and Node.js/npm**:
+
+- **macOS** → `brew install go node` (no sudo).
+- **Linux / WSL** → official tarballs: Go into `/usr/local/go` (matching the
+  `PATH` set in `.zshrc`) and Node/npm into `/usr/local`. These steps use
+  `sudo` and need `curl`. The version checks make it idempotent — if the
+  latest is already installed it's skipped.
+
+## Linux / WSL
+
+The same repo bootstraps a Linux box (including WSL):
+
+```bash
+git clone https://github.com/rezNetDevOps/dotfiles.git ~/dotfiles
+cd ~/dotfiles
+./install.sh             # symlinks + installs latest Go and Node/npm
+```
+
+### Fixing `?`/box icons in WSL
+
+The glyphs in the p10k prompt, `eza` and LazyVim are **Nerd Font** characters.
+WSL renders with the *Windows* terminal's font, so the font has to be installed
+and selected on the Windows side — nothing inside WSL fixes it.
+
+1. **Install a Nerd Font on Windows.** Same family as the Brewfile uses —
+   [CaskaydiaMono Nerd Font](https://github.com/ryanoasis/nerd-fonts/releases/latest)
+   (download `CascadiaMono.zip`, select all `.ttf`, right-click → *Install for
+   all users*).
+2. **Point the terminal at it:**
+   - **Windows Terminal:** Settings → your WSL profile → *Appearance* →
+     Font face → `CaskaydiaMono Nerd Font`. Or in `settings.json`:
+     ```json
+     { "profiles": { "defaults": { "font": { "face": "CaskaydiaMono Nerd Font" } } } }
+     ```
+   - **VS Code integrated terminal:** set
+     `"terminal.integrated.fontFamily": "CaskaydiaMono Nerd Font"`.
+3. Restart the terminal. If the prompt still looks off, run `p10k configure`
+   and pick the "Nerd Font" answers (it only renders correctly once the font
+   above is in place).
 
 ## Secrets
 
