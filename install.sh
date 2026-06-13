@@ -94,7 +94,14 @@ tools_macos() {
 tools_linux() {
   install_go_tarball
   install_node_tarball
+  if is_debian; then
+    debian_toolkit
+  else
+    say "non-Debian Linux: install the CLI toolkit manually (see README)"
+  fi
 }
+
+is_debian() { [ -f /etc/debian_version ] || command -v apt-get >/dev/null 2>&1; }
 
 # Latest Go from go.dev, unpacked to /usr/local/go (matches the PATH in .zshrc).
 install_go_tarball() {
@@ -133,10 +140,12 @@ install_go_tarball() {
 
 # Latest Node.js from nodejs.org, unpacked into /usr/local (node + npm on PATH).
 install_node_tarball() {
-  local want nodearch
-  want="$(curl -fsSL 'https://nodejs.org/dist/index.json' 2>/dev/null \
-            | grep -m1 -o '"version":"v[0-9.]*"' | grep -o 'v[0-9][0-9.]*')" \
+  local json want nodearch
+  # Capture the (large) index fully first; piping curl straight into `grep -m1`
+  # makes curl exit 23 (SIGPIPE) under `set -o pipefail` when grep closes early.
+  json="$(curl -fsSL 'https://nodejs.org/dist/index.json' 2>/dev/null)" \
     || { say "skip Node: couldn't reach nodejs.org"; return; }
+  want="$(grep -m1 -o '"version":"v[0-9.]*"' <<<"$json" | grep -o 'v[0-9][0-9.]*')"
   [ -n "$want" ] || { say "skip Node: couldn't parse latest version"; return; }
 
   if command -v node >/dev/null 2>&1 && [ "$(node --version)" = "$want" ]; then
@@ -163,6 +172,179 @@ install_node_tarball() {
     say "installed: node $(/usr/local/bin/node --version) / npm $(/usr/local/bin/npm --version)"
   else
     say "skip Node: download failed"
+  fi
+  rm -rf "$tmp"
+}
+
+# ----------------------------------------------------------------------------
+# Debian/Ubuntu CLI toolkit — the same tools the Brewfile installs on macOS,
+# fetched from each project's official Linux artifact into /usr/local/bin.
+# Already-present tools are skipped, so re-running is cheap.
+# ----------------------------------------------------------------------------
+
+# bin_install <name> <url> — download a single executable to /usr/local/bin.
+bin_install() {
+  local name="$1" url="$2" tmp
+  command -v "$name" >/dev/null 2>&1 && { say "ok: $name present"; return; }
+  if [ $DRY_RUN -eq 1 ]; then say "would install $name"; return; fi
+  tmp="$(mktemp -d)"
+  if curl -fsSL "$url" -o "$tmp/$name"; then
+    sudo install -m 0755 "$tmp/$name" "/usr/local/bin/$name"
+    say "installed: $name"
+  else
+    say "skip $name: download failed"
+  fi
+  rm -rf "$tmp"
+}
+
+# tar_install <name> <url> — download a .tar.gz, find the <name> binary, install it.
+tar_install() {
+  local name="$1" url="$2" tmp found
+  command -v "$name" >/dev/null 2>&1 && { say "ok: $name present"; return; }
+  if [ $DRY_RUN -eq 1 ]; then say "would install $name"; return; fi
+  tmp="$(mktemp -d)"
+  if curl -fsSL "$url" -o "$tmp/a.tgz" && tar -C "$tmp" -xzf "$tmp/a.tgz"; then
+    found="$(find "$tmp" -type f -name "$name" | head -n1)"
+    if [ -n "$found" ]; then
+      sudo install -m 0755 "$found" "/usr/local/bin/$name"
+      say "installed: $name"
+    else
+      say "skip $name: binary not found in archive"
+    fi
+  else
+    say "skip $name: download/extract failed"
+  fi
+  rm -rf "$tmp"
+}
+
+# script_install <name> <url> [interpreter] — pipe an upstream installer to a shell.
+script_install() {
+  local name="$1" url="$2" sh="${3:-bash}"
+  command -v "$name" >/dev/null 2>&1 && { say "ok: $name present"; return; }
+  if [ $DRY_RUN -eq 1 ]; then say "would install $name (upstream installer)"; return; fi
+  if curl -fsSL "$url" | "$sh" >/dev/null 2>&1; then
+    say "installed: $name"
+  else
+    say "skip $name: installer failed"
+  fi
+}
+
+# gh_latest_tag <owner/repo> — newest release tag (e.g. v1.18.1) via the GitHub API.
+# Captures the response first so curl can't trip pipefail with SIGPIPE (exit 23).
+gh_latest_tag() {
+  local json
+  json="$(curl -fsSL "https://api.github.com/repos/$1/releases/latest" 2>/dev/null)" || return 0
+  grep -m1 '"tag_name"' <<<"$json" | grep -o 'v[0-9][0-9.]*' || true
+}
+
+debian_toolkit() {
+  header "Debian toolkit (Kubernetes + CLI tools)"
+
+  local arch rustarch nvimarch
+  case "$ARCH" in
+    x86_64|amd64)  arch=amd64; rustarch=x86_64;  nvimarch=x86_64 ;;
+    aarch64|arm64) arch=arm64; rustarch=aarch64; nvimarch=arm64  ;;
+    *) say "skip toolkit: unsupported arch '$ARCH'"; return ;;
+  esac
+
+  # Prime sudo once so the per-tool installs below don't each prompt.
+  [ $DRY_RUN -eq 1 ] || sudo -v || true
+
+  # Base packages straight from apt.
+  if [ $DRY_RUN -eq 1 ]; then
+    say "would apt-get install zsh tmux git fzf curl unzip ca-certificates tar"
+  else
+    say "apt-get install base packages (zsh, tmux, git, fzf, curl, unzip, ...)"
+    sudo apt-get update -qq && \
+      sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+        zsh tmux git fzf curl unzip ca-certificates tar >/dev/null \
+      || say "warning: apt base install had problems"
+  fi
+
+  # kubectl — pinned to the current stable release channel.
+  if command -v kubectl >/dev/null 2>&1; then
+    say "ok: kubectl present"
+  else
+    local kver; kver="$(curl -fsSL https://dl.k8s.io/release/stable.txt 2>/dev/null)"
+    if [ -n "$kver" ]; then
+      bin_install kubectl "https://dl.k8s.io/release/${kver}/bin/linux/${arch}/kubectl"
+    else
+      say "skip kubectl: couldn't fetch stable version"
+    fi
+  fi
+
+  # Single static binaries.
+  bin_install kind      "https://github.com/kubernetes-sigs/kind/releases/latest/download/kind-linux-${arch}"
+  bin_install argocd    "https://github.com/argoproj/argo-cd/releases/latest/download/argocd-linux-${arch}"
+  bin_install minikube  "https://storage.googleapis.com/minikube/releases/latest/minikube-linux-${arch}"
+  bin_install mc        "https://dl.min.io/client/mc/release/linux-${arch}/mc"
+  bin_install kubeshark "https://github.com/kubeshark/kubeshark/releases/latest/download/kubeshark_linux_${arch}"
+  bin_install kubetail  "https://raw.githubusercontent.com/johanhaleby/kubetail/master/kubetail"
+  bin_install kubectx   "https://raw.githubusercontent.com/ahmetb/kubectx/master/kubectx"
+  bin_install kubens    "https://raw.githubusercontent.com/ahmetb/kubectx/master/kubens"
+
+  # Binaries shipped inside a tarball.
+  tar_install k9s    "https://github.com/derailed/k9s/releases/latest/download/k9s_Linux_${arch}.tar.gz"
+  tar_install eza    "https://github.com/eza-community/eza/releases/latest/download/eza_${rustarch}-unknown-linux-gnu.tar.gz"
+  tar_install cilium "https://github.com/cilium/cilium-cli/releases/latest/download/cilium-linux-${arch}.tar.gz"
+  tar_install hubble "https://github.com/cilium/hubble/releases/latest/download/hubble-linux-${arch}.tar.gz"
+
+  # Versioned release assets (resolve the tag first).
+  local vtag xtag
+  vtag="$(gh_latest_tag vmware-tanzu/velero)"
+  [ -n "$vtag" ] && tar_install velero \
+    "https://github.com/vmware-tanzu/velero/releases/download/${vtag}/velero-${vtag}-linux-${arch}.tar.gz" \
+    || say "skip velero: couldn't resolve latest tag"
+  xtag="$(gh_latest_tag ducaale/xh)"
+  [ -n "$xtag" ] && tar_install xh \
+    "https://github.com/ducaale/xh/releases/download/${xtag}/xh-${xtag}-${rustarch}-unknown-linux-musl.tar.gz" \
+    || say "skip xh: couldn't resolve latest tag"
+
+  # Upstream installer scripts (they place binaries in /usr/local/bin themselves).
+  script_install helm     "https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3"
+  script_install k3d      "https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh"
+  script_install tilt     "https://raw.githubusercontent.com/tilt-dev/tilt/master/scripts/install.sh"
+  script_install talosctl "https://talos.dev/install" sh
+
+  # Neovim ships a runtime dir alongside the binary -> install to /opt + symlink.
+  install_neovim "$nvimarch"
+  # kustomize's installer drops ./kustomize in the CWD -> stage in a tmp dir.
+  install_kustomize
+
+  say "GUI casks (ghostty, nerd font) are macOS-only — skipped on Linux"
+}
+
+# Neovim: extract the release tarball to /opt/nvim, symlink the binary onto PATH.
+install_neovim() {
+  local nvimarch="$1" tmp dir
+  command -v nvim >/dev/null 2>&1 && { say "ok: nvim present"; return; }
+  if [ $DRY_RUN -eq 1 ]; then say "would install neovim -> /opt/nvim"; return; fi
+  tmp="$(mktemp -d)"
+  if curl -fsSL "https://github.com/neovim/neovim/releases/latest/download/nvim-linux-${nvimarch}.tar.gz" -o "$tmp/nvim.tgz" \
+       && tar -C "$tmp" -xzf "$tmp/nvim.tgz"; then
+    dir="$(find "$tmp" -maxdepth 1 -type d -name 'nvim-linux-*' | head -n1)"
+    sudo rm -rf /opt/nvim
+    sudo mv "$dir" /opt/nvim
+    sudo ln -sf /opt/nvim/bin/nvim /usr/local/bin/nvim
+    say "installed: $(/usr/local/bin/nvim --version | head -n1)"
+  else
+    say "skip neovim: download failed"
+  fi
+  rm -rf "$tmp"
+}
+
+# kustomize: the official installer writes ./kustomize into the working dir.
+install_kustomize() {
+  local tmp
+  command -v kustomize >/dev/null 2>&1 && { say "ok: kustomize present"; return; }
+  if [ $DRY_RUN -eq 1 ]; then say "would install kustomize"; return; fi
+  tmp="$(mktemp -d)"
+  if ( cd "$tmp" && curl -fsSL https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh | bash >/dev/null 2>&1 ) \
+       && [ -x "$tmp/kustomize" ]; then
+    sudo install -m 0755 "$tmp/kustomize" /usr/local/bin/kustomize
+    say "installed: kustomize"
+  else
+    say "skip kustomize: installer failed"
   fi
   rm -rf "$tmp"
 }

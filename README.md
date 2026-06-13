@@ -91,13 +91,14 @@ cd ~/dotfiles
 Existing files at the target path are backed up to `<path>.bak.<timestamp>`
 on first run. Re-running is safe — already-correct symlinks are left alone.
 
-By default `install.sh` also installs the **latest Go and Node.js/npm**:
+By default `install.sh` also installs developer tools:
 
-- **macOS** → `brew install go node` (no sudo).
-- **Linux / WSL** → official tarballs: Go into `/usr/local/go` (matching the
-  `PATH` set in `.zshrc`) and Node/npm into `/usr/local`. These steps use
-  `sudo` and need `curl`. The version checks make it idempotent — if the
-  latest is already installed it's skipped.
+- **macOS** → `brew install go node` for the languages; the full CLI/Kubernetes
+  toolkit comes from `brew bundle --file=Brewfile`.
+- **Linux / WSL** → latest Go into `/usr/local/go` (matching the `PATH` set in
+  `.zshrc`) and Node/npm into `/usr/local`. **On Debian/Ubuntu it also installs
+  the whole Kubernetes + CLI toolkit automatically** (see below). These steps
+  use `sudo` and need `curl`; version/`command -v` checks make them idempotent.
 
 ## Linux / WSL
 
@@ -106,8 +107,60 @@ The same repo bootstraps a Linux box (including WSL):
 ```bash
 git clone https://github.com/rezNetDevOps/dotfiles.git ~/dotfiles
 cd ~/dotfiles
-./install.sh             # symlinks + installs latest Go and Node/npm
+./install.sh             # symlinks + Go/Node + (on Debian/Ubuntu) the toolkit
 ```
+
+### Debian/Ubuntu toolkit
+
+On a Debian-like host (detected via `/etc/debian_version` / `apt-get`),
+`install.sh` installs the same tools the Brewfile gives macOS, from each
+project's official Linux artifact into `/usr/local/bin`:
+
+- **apt:** zsh, tmux, git, fzf, curl, unzip, ca-certificates, tar
+- **kubectl** (dl.k8s.io stable), **helm**, **kustomize**, **k9s**,
+  **kubetail**, **kubectx** + **kubens**
+- **argocd**, **kind**, **k3d**, **minikube**
+- **velero**, **kubeshark**, **tilt**
+- **cilium**, **hubble**, **talosctl**, **mc**
+- **eza**, **xh**, **neovim** (into `/opt/nvim`, symlinked onto `PATH`)
+
+GUI casks (Ghostty, the Nerd Font) are macOS-only and skipped on Linux — install
+the Nerd Font on the Windows side for WSL (see below).
+
+<details>
+<summary>Install a single tool by hand (same sources install.sh uses)</summary>
+
+```bash
+ARCH=amd64   # or arm64
+
+# kubectl
+curl -fsSLO "https://dl.k8s.io/release/$(curl -fsSL https://dl.k8s.io/release/stable.txt)/bin/linux/$ARCH/kubectl"
+sudo install -m0755 kubectl /usr/local/bin/kubectl
+
+# kubectx + kubens (standalone scripts)
+sudo curl -fsSL -o /usr/local/bin/kubectx https://raw.githubusercontent.com/ahmetb/kubectx/master/kubectx
+sudo curl -fsSL -o /usr/local/bin/kubens  https://raw.githubusercontent.com/ahmetb/kubectx/master/kubens
+sudo chmod +x /usr/local/bin/kubectx /usr/local/bin/kubens
+
+# k9s (tarball)
+curl -fsSL "https://github.com/derailed/k9s/releases/latest/download/k9s_Linux_${ARCH}.tar.gz" | tar -xz k9s
+sudo install -m0755 k9s /usr/local/bin/k9s
+
+# helm / k3d / tilt / talosctl (upstream installers)
+curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+curl -fsSL https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/tilt-dev/tilt/master/scripts/install.sh | bash
+curl -fsSL https://talos.dev/install | sh
+
+# kind / argocd / minikube / mc (single binaries)
+sudo curl -fsSL -o /usr/local/bin/kind     "https://github.com/kubernetes-sigs/kind/releases/latest/download/kind-linux-${ARCH}"
+sudo curl -fsSL -o /usr/local/bin/argocd   "https://github.com/argoproj/argo-cd/releases/latest/download/argocd-linux-${ARCH}"
+sudo curl -fsSL -o /usr/local/bin/minikube "https://storage.googleapis.com/minikube/releases/latest/minikube-linux-${ARCH}"
+sudo curl -fsSL -o /usr/local/bin/mc       "https://dl.min.io/client/mc/release/linux-${ARCH}/mc"
+sudo chmod +x /usr/local/bin/{kind,argocd,minikube,mc}
+```
+
+</details>
 
 ### Fixing `?`/box icons in WSL
 
